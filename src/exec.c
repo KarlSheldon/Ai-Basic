@@ -1,5 +1,6 @@
 #include "abasic.h"
 #include "gfx.h"
+#include "help.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -2189,9 +2190,70 @@ int ab_exec_statement_str(AbState *st, const char *text, size_t start_off,
     }
 
     if (ab_is_kw(p, "HELP", &after)) {
-        if (st->last_erl == 0) ab_print_text(st, "No error line set\n");
-        else ab_prog_list(st, st->last_erl, st->last_erl, 0);
-        p = after;
+        char topic[64];
+        size_t ti = 0;
+        p = ab_skip_ws(after);
+        if (*p == '\0' || *p == ':' || *p == '\'' || ab_peek_kw(p, "ELSE")) {
+            /* Preserve MetaComCo ABasiC bare HELP behavior */
+            if (st->last_erl == 0) ab_print_text(st, "No error line set\n");
+            else ab_prog_list(st, st->last_erl, st->last_erl, 0);
+            goto stmt_done;
+        }
+        if (*p == '"') {
+            p++;
+            while (*p && *p != '"' && ti + 1 < sizeof(topic)) topic[ti++] = *p++;
+            if (*p == '"') p++;
+        } else {
+            while (*p && *p != ':' && *p != '\'' && ti + 1 < sizeof(topic)) topic[ti++] = *p++;
+        }
+        while (ti > 0 && (topic[ti - 1] == ' ' || topic[ti - 1] == '\t')) ti--;
+        topic[ti] = '\0';
+        {
+            int cat = help_category_from_name(topic);
+            int idx = (cat == HELP_CAT_ALL) ? -1 : help_find_topic(topic);
+            if (cat >= 0 && (cat == HELP_CAT_ALL || idx < 0)) {
+                int idxs[HELP_MAX_RESULTS], n, k, col = 0;
+                char hdr[96];
+                n = help_filter((HelpCategory)cat, "", idxs, HELP_MAX_RESULTS);
+                snprintf(hdr, sizeof(hdr), "Help topics [%s] (%d):\n",
+                         help_category_name((HelpCategory)cat), n);
+                ab_print_text(st, hdr);
+                for (k = 0; k < n; ++k) {
+                    const HelpEntry *e = help_get(idxs[k]);
+                    char cell[32];
+                    if (!e) continue;
+                    snprintf(cell, sizeof(cell), "%-15s ", e->name);
+                    ab_print_text(st, cell);
+                    col++;
+                    if (col == 4) { ab_print_text(st, "\n"); col = 0; }
+                }
+                if (col != 0) ab_print_text(st, "\n");
+            } else if (idx >= 0) {
+                char buf[768];
+                help_format_entry(help_get(idx), buf, sizeof(buf));
+                ab_print_text(st, buf);
+            } else {
+                int idxs[HELP_MAX_RESULTS], n, k;
+                n = help_filter(HELP_CAT_ALL, topic, idxs, HELP_MAX_RESULTS);
+                if (n > 0) {
+                    char hdr[128];
+                    snprintf(hdr, sizeof(hdr), "Matches for '%s' (%d):\n", topic, n);
+                    ab_print_text(st, hdr);
+                    for (k = 0; k < n && k < 24; ++k) {
+                        const HelpEntry *e = help_get(idxs[k]);
+                        char line[200];
+                        if (!e) continue;
+                        snprintf(line, sizeof(line), "  %-14s - %s\n", e->name, e->summary);
+                        ab_print_text(st, line);
+                    }
+                } else {
+                    char msg[128];
+                    snprintf(msg, sizeof(msg), "No help topic matching '%s'\n", topic);
+                    ab_print_text(st, msg);
+                }
+            }
+        }
+        p = ab_find_stmt_end(p);
         goto stmt_done;
     }
 

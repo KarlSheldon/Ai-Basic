@@ -2,6 +2,7 @@
 #include "gfx.h"
 #include "ide.h"
 #include "github.h"
+#include "help.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -460,6 +461,103 @@ static void test_github_integration(void)
     printf("PASS: GitHub REST/base64/JSON/chunked/config & IDE pull/push (auto-numbering)\n");
 }
 
+static void test_online_help(void)
+{
+    int i, n = help_count(), idxs[HELP_MAX_RESULTS], m;
+    char word[64], fmt[768];
+    static const char *const required[] = {
+        "SCREEN", "BOX", "SSHAPE", "RGET #", "TRANSLATE$", "NARRATE",
+        "VARPTR", "LIBCALL", "PI", "ERRATA", "OPERATORS", "SYNTAX",
+        "GITHUB", "HELP", "SWAP", "SOUND", "PRINT USING", NULL
+    };
+
+    assert(n >= 130);
+    for (i = 0; i < n; ++i) {
+        const HelpEntry *e = help_get(i);
+        assert(e != NULL && e->name && e->name[0]);
+        assert(e->kind && e->kind[0]);
+        assert(e->syntax && e->syntax[0]);
+        assert(e->summary && e->summary[0]);
+        assert(e->example && e->example[0]);
+    }
+    for (i = 0; required[i]; ++i) {
+        assert(help_find_topic(required[i]) >= 0);
+    }
+
+    m = help_filter(HELP_CAT_GFX, "", idxs, HELP_MAX_RESULTS);
+    assert(m >= 15);
+    m = help_filter(HELP_CAT_ALL, "ERRATA", idxs, HELP_MAX_RESULTS);
+    assert(m >= 1);
+
+    help_extract_word_at("10 BOX (10,10; 50,50), 1", 4, word, sizeof(word));
+    assert(strcmp(word, "BOX") == 0);
+    help_extract_word_at("10 P$ = TRANSLATE$(\"Hi\")", 10, word, sizeof(word));
+    assert(strcmp(word, "TRANSLATE$") == 0);
+    help_extract_word_at("10 RGET# 1, 2", 4, word, sizeof(word));
+    assert(strcmp(word, "RGET#") == 0 && help_find_topic(word) >= 0);
+
+    help_format_entry(help_get(help_find_topic("BOX")), fmt, sizeof(fmt));
+    assert(strstr(fmt, "Syntax:") != NULL && strstr(fmt, "BOX") != NULL);
+
+    /* IDE context-sensitive F1 / Help key, search, category switch, Enter-to-console */
+    {
+        AbState *st = new_test_state();
+        GfxContext *ig = gfx_create_context(640, 480, 8);
+        IdeState ide;
+        GfxEvent ev;
+        gfx_plat_open(ig, GFX_DISPLAY_RTG, 640, 480, 8, 1, "ABasiC Help Test", NULL, 0);
+        ab_prog_set_line(st, 10, "BOX (10,10; 50,50), 1");
+        ide_init_state(&ide, st, ig);
+        ide.cur_line = 0;
+        ide.cur_col = 1;
+        ide_sync_edit_buf_from_line(&ide);
+
+        memset(&ev, 0, sizeof(ev));
+        ev.type = GFX_EVT_KEY; ev.key = GFX_KEY_F1;
+        ide_handle_event(&ide, &ev);
+        assert(ide.dialog == IDE_DLG_HELP && ide.help_count > 0);
+        assert(strcmp(help_get(ide.help_matches[ide.help_sel])->name, "BOX") == 0);
+        ide_render(&ide);
+
+        /* Category switch with Tab and back with Left */
+        ev.key = '\t'; ide_handle_event(&ide, &ev);
+        assert(ide.help_cat == 1);
+        ev.key = GFX_KEY_LEFT; ide_handle_event(&ide, &ev);
+        assert(ide.help_cat == 0);
+
+        /* Type search "PI" */
+        ev.key = 'P'; ide_handle_event(&ide, &ev);
+        ev.key = 'I'; ide_handle_event(&ide, &ev);
+        assert(ide.help_count >= 1 && strcmp(help_get(ide.help_matches[0])->name, "PI") == 0);
+
+        /* Enter outputs entry to console and closes */
+        ev.key = '\r'; ide_handle_event(&ide, &ev);
+        assert(ide.dialog == IDE_DLG_NONE && ide.console_count > 0);
+
+        /* Physical Amiga Help key opens browser; Esc closes */
+        ev.key = GFX_KEY_HELP; ide_handle_event(&ide, &ev);
+        assert(ide.dialog == IDE_DLG_HELP);
+        ide_render(&ide);
+        ev.key = 27; ide_handle_event(&ide, &ev);
+        assert(ide.dialog == IDE_DLG_NONE);
+
+        /* Immediate HELP BOX prints syntax AND bare HELP preserves MetaComCo behavior */
+        reset_cap();
+        assert(ab_exec_immediate(st, "HELP BOX") == 0);
+        assert(strstr(cap_buf, "BOX") != NULL && strstr(cap_buf, "Syntax:") != NULL);
+
+        reset_cap();
+        st->last_erl = 0;
+        assert(ab_exec_immediate(st, "HELP") == 0);
+        assert(strstr(cap_buf, "No error line set") != NULL);
+
+        gfx_plat_close(ig);
+        gfx_destroy_context(ig);
+        ab_destroy(st);
+    }
+    printf("PASS: Online Help DB (%d topics), context F1/Help, search, HELP topic & bare HELP\n", n);
+}
+
 int main(void)
 {
     ab_sys_init();
@@ -472,6 +570,7 @@ int main(void)
     test_sound_and_speech();
     test_errata_program();
     test_github_integration();
+    test_online_help();
     ab_sys_shutdown();
     printf("ALL HOST REGRESSION TESTS PASSED!\n");
     return 0;

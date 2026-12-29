@@ -9,7 +9,7 @@ AMIGA_FLAGS := -m68060 -m68881 -O2 -std=c99 $(COMMON_WARN) -D__AMIGA__
 HOST_FLAGS  := -O2 -std=c99 -D_DEFAULT_SOURCE $(COMMON_WARN)
 
 CORE_SRC := src/error.c src/lexer.c src/program.c src/vars.c \
-            src/eval.c src/fileio.c src/exec.c src/gfx_draw.c src/github.c src/ide.c
+            src/eval.c src/fileio.c src/exec.c src/gfx_draw.c src/github.c src/help.c src/ide.c
 AMIGA_SRC := $(CORE_SRC) src/amiga_gfx.c src/amiga_sys.c src/main.c
 HOST_SRC  := $(CORE_SRC) src/host_gfx.c src/main.c
 TEST_SRC  := $(CORE_SRC) src/host_gfx.c tests/test_abasic.c
@@ -20,11 +20,11 @@ all: amiga
 
 host: build/host/abasic
 
-build/host/abasic: $(HOST_SRC) src/abasic.h src/gfx.h src/github.h src/ide.h src/font8x8.h
+build/host/abasic: $(HOST_SRC) src/abasic.h src/gfx.h src/github.h src/help.h src/ide.h src/font8x8.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_FLAGS) -Isrc $(HOST_SRC) -lm -o $@
 
-build/host/test_abasic: $(TEST_SRC) src/abasic.h src/gfx.h src/github.h src/ide.h src/font8x8.h
+build/host/test_abasic: $(TEST_SRC) src/abasic.h src/gfx.h src/github.h src/help.h src/ide.h src/font8x8.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_FLAGS) -Isrc $(TEST_SRC) -lm -o $@
 
@@ -33,7 +33,7 @@ host-test: build/host/test_abasic
 
 amiga: build/amiga/ABasiC
 
-build/amiga/ABasiC: $(AMIGA_SRC) src/abasic.h src/gfx.h src/github.h src/ide.h src/font8x8.h src/cgx_minimal.h
+build/amiga/ABasiC: $(AMIGA_SRC) src/abasic.h src/gfx.h src/github.h src/help.h src/ide.h src/font8x8.h src/cgx_minimal.h
 	@mkdir -p build/amiga
 	$(CROSS) $(AMIGA_FLAGS) -Isrc -noixemul $(AMIGA_SRC) -lm -o $@
 

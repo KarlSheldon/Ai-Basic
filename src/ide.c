@@ -306,6 +306,91 @@ void ide_init_state(IdeState *ide, AbState *st, GfxContext *g)
     ide_sync_edit_buf_from_line(ide);
 }
 
+static void ide_help_refresh(IdeState *ide)
+{
+    ide->help_count = help_filter((HelpCategory)ide->help_cat, ide->help_query,
+                                  ide->help_matches, HELP_MAX_RESULTS);
+    if (ide->help_sel >= ide->help_count) ide->help_sel = ide->help_count > 0 ? ide->help_count - 1 : 0;
+    if (ide->help_sel < 0) ide->help_sel = 0;
+    if (ide->help_scroll > ide->help_sel) ide->help_scroll = ide->help_sel;
+    if (ide->help_scroll < 0) ide->help_scroll = 0;
+}
+
+static void ide_help_open(IdeState *ide, int use_cursor_word)
+{
+    char word[64];
+    int idx = -1, i;
+    ide_commit_edit_buf(ide);
+    ide->help_cat = HELP_CAT_ALL;
+    ide->help_query[0] = '\0';
+    ide->help_sel = 0;
+    ide->help_scroll = 0;
+    if (use_cursor_word) {
+        if (ide->focus_console) {
+            help_extract_word_at(ide->cmd_buf, ide->cmd_pos, word, sizeof(word));
+        } else {
+            help_extract_word_at(ide->edit_buf, ide->cur_col, word, sizeof(word));
+        }
+        if (word[0]) {
+            idx = help_find_topic(word);
+            if (idx < 0) {
+                snprintf(ide->help_query, sizeof(ide->help_query), "%.63s", word);
+            }
+        }
+    }
+    ide_help_refresh(ide);
+    if (idx >= 0) {
+        for (i = 0; i < ide->help_count; ++i) {
+            if (ide->help_matches[i] == idx) {
+                ide->help_sel = i;
+                break;
+            }
+        }
+        if (ide->help_sel > 3) ide->help_scroll = ide->help_sel - 3;
+    }
+    ide->dialog = IDE_DLG_HELP;
+}
+
+static int draw_wrapped_text(GfxContext *g, int x, int y, int max_cols, int max_y,
+                             const char *text, uint8_t fg, uint8_t bg)
+{
+    const char *p = text ? text : "";
+    char line[128];
+    if (max_cols < 8) max_cols = 8;
+    if (max_cols >= (int)sizeof(line)) max_cols = (int)sizeof(line) - 1;
+    while (*p && y + 9 <= max_y) {
+        int len = 0, last_sp = -1;
+        while (p[len] && p[len] != '\n' && len < max_cols) {
+            if (p[len] == ' ') last_sp = len;
+            len++;
+        }
+        if (p[len] && p[len] != '\n' && last_sp > 0) len = last_sp;
+        memcpy(line, p, (size_t)len);
+        line[len] = '\0';
+        gfx_draw_text_raw(g, x, y, line, fg, bg, 0, 1);
+        y += 10;
+        p += len;
+        if (*p == '\n') p++;
+        else while (*p == ' ') p++;
+    }
+    return y;
+}
+
+static void help_dlg_geom(const GfxContext *g, int *dx, int *dy, int *dw, int *dh,
+                          int *list_w, int *list_top, int *rows)
+{
+    *dw = g->width >= 600 ? 584 : g->width - 16;
+    *dh = g->height >= 400 ? 380 : g->height - 24;
+    if (*dw < 240) *dw = g->width - 8;
+    if (*dh < 160) *dh = g->height - 8;
+    *dx = (g->width - *dw) / 2;
+    *dy = (g->height - *dh) / 2;
+    *list_w = 164;
+    *list_top = *dy + 36;
+    *rows = (*dh - 54) / 10;
+    if (*rows < 4) *rows = 4;
+}
+
 static void draw_dialog(IdeState *ide, const IdePaletteCols *c)
 {
     GfxContext *g = ide->gfx;
@@ -313,7 +398,13 @@ static void draw_dialog(IdeState *ide, const IdePaletteCols *c)
     int dh = g->height > 220 ? 190 : g->height - 30;
     int dx = (g->width - dw) / 2;
     int dy = (g->height - dh) / 2;
+    char title_buf[80];
     const char *title = "Dialog";
+
+    if (ide->dialog == IDE_DLG_HELP) {
+        int list_w, list_top, rows;
+        help_dlg_geom(g, &dx, &dy, &dw, &dh, &list_w, &list_top, &rows);
+    }
 
     switch (ide->dialog) {
     case IDE_DLG_OPEN:      title = "Open ABasiC Program"; break;
@@ -321,7 +412,10 @@ static void draw_dialog(IdeState *ide, const IdePaletteCols *c)
     case IDE_DLG_FIND:      title = "Find Text"; break;
     case IDE_DLG_RENUM:     title = "Renumber (start,step)"; break;
     case IDE_DLG_VARS:      title = "Variable Watch"; break;
-    case IDE_DLG_HELP:      title = "ABasiC Quick Reference"; break;
+    case IDE_DLG_HELP:
+        snprintf(title_buf, sizeof(title_buf), "ABasiC Online Help (%d/%d)", ide->help_count, help_count());
+        title = title_buf;
+        break;
     case IDE_DLG_ABOUT:     title = "About ABasiC 68060"; break;
     case IDE_DLG_GH_CFG:    title = "GitHub Configuration"; break;
     case IDE_DLG_GH_BROWSE: title = "GitHub Browse / Pull"; break;
@@ -389,28 +483,91 @@ static void draw_dialog(IdeState *ide, const IdePaletteCols *c)
         }
         gfx_draw_text_raw(g, dx + 10, dy + dh - 14, "Esc/Return to close", c->dlg_txt, c->dlg_bg, 0, 1);
     } else if (ide->dialog == IDE_DLG_HELP) {
-        static const char *const help_lines[] = {
-            "Keys:",
-            " F1  Help / Quick Reference    F2/Tab Switch Editor/Console",
-            " F5  Run program               F6     Variable Watch",
-            " F8  Step single line          F9     Toggle Breakpoint",
-            " F10 Toggle Graphics Output    Esc    Close Dialog / Stop",
-            " Ctrl+G GH Pull   Ctrl+P GH Push   Ctrl+K GH Configure",
-            "Statements (MetaComCo ABasiC + Rev-A Errata):",
-            " SCREEN mode,depth,top   WINDOW #n,x,y,w,h,\"title\"",
-            " PENA/PENB/PENO c        RGB reg,r,g,b   DRAWMODE 0..2",
-            " BOX (x1,y1;x2,y2),fill  CIRCLE (x,y),r,asp  PAINT (x,y)",
-            " DRAW (x1,y1 TO x2,y2)   AREA (x1,y1 TO ...)  SSHAPE/GSHAPE",
-            " OPEN \"O\",#1,\"file\"      RGET#/RPUT#   BSAVE/BLOAD  CHDIR",
-            " SOUND(mask,ovr,cyc,vol,per)  TRANSLATE$(s$)  NARRATE s$",
-            "Press Esc or Return to close",
-            NULL
-        };
-        int i;
-        for (i = 0; help_lines[i] && dy + 22 + i * 11 < dy + dh - 4; ++i) {
-            gfx_draw_text_raw(g, dx + 8, dy + 22 + i * 11, help_lines[i],
-                              c->dlg_txt, c->dlg_bg, 0, 1);
+        int i, list_w, list_top, rows, det_x, det_w, max_cols, max_y;
+        char cat_lbl[32];
+        help_dlg_geom(g, &dx, &dy, &dw, &dh, &list_w, &list_top, &rows);
+        det_x = dx + list_w + 14;
+        det_w = dw - list_w - 22;
+        max_cols = det_w / 8;
+        max_y = dy + dh - 16;
+
+        /* Category pill */
+        snprintf(cat_lbl, sizeof(cat_lbl), "Cat: %s", help_category_short((HelpCategory)ide->help_cat));
+        gfx_fill_rect_raw(g, dx + 6, dy + 17, 126, 14, c->dlg_hi);
+        gfx_rect_raw(g, dx + 6, dy + 17, 126, 14, 1);
+        gfx_draw_text_raw(g, dx + 11, dy + 20, cat_lbl, c->dlg_txt, c->dlg_hi, 0, 1);
+
+        /* Search box */
+        gfx_draw_text_raw(g, dx + 140, dy + 20, "Search:", c->dlg_txt, c->dlg_bg, 0, 1);
+        gfx_fill_rect_raw(g, dx + 198, dy + 17, dw - 206, 14, 2);
+        gfx_rect_raw(g, dx + 198, dy + 17, dw - 206, 14, 1);
+        gfx_draw_text_raw(g, dx + 202, dy + 20, ide->help_query, 1, 2, 0, 1);
+
+        /* Left scrollable topic list */
+        gfx_fill_rect_raw(g, dx + 6, list_top - 2, list_w, dh - 52, c->ed_bg);
+        gfx_rect_raw(g, dx + 6, list_top - 2, list_w, dh - 52, 1);
+        if (ide->help_sel < ide->help_scroll) ide->help_scroll = ide->help_sel;
+        if (ide->help_sel >= ide->help_scroll + rows) ide->help_scroll = ide->help_sel - rows + 1;
+        if (ide->help_scroll < 0) ide->help_scroll = 0;
+
+        for (i = 0; i < rows && ide->help_scroll + i < ide->help_count; ++i) {
+            int idx = ide->help_scroll + i;
+            const HelpEntry *e = help_get(ide->help_matches[idx]);
+            int yy = list_top + i * 10;
+            uint8_t rbg = (idx == ide->help_sel) ? c->dlg_hi : c->ed_bg;
+            uint8_t rfg = (idx == ide->help_sel) ? c->dlg_txt : c->ed_txt;
+            char item[24];
+            if (!e) continue;
+            if (idx == ide->help_sel) {
+                gfx_fill_rect_raw(g, dx + 7, yy - 1, list_w - 2, 10, rbg);
+            }
+            snprintf(item, sizeof(item), "%.19s", e->name);
+            gfx_draw_text_raw(g, dx + 10, yy, item, rfg, rbg, 0, 1);
         }
+        if (ide->help_count == 0) {
+            gfx_draw_text_raw(g, dx + 12, list_top + 6, "(no matches)", c->ed_ln, c->ed_bg, 0, 1);
+        }
+
+        /* Right detail pane */
+        gfx_fill_rect_raw(g, det_x - 4, list_top - 2, det_w + 6, dh - 52, c->ed_bg);
+        gfx_rect_raw(g, det_x - 4, list_top - 2, det_w + 6, dh - 52, 1);
+        if (ide->help_count > 0 && ide->help_sel >= 0 && ide->help_sel < ide->help_count) {
+            const HelpEntry *e = help_get(ide->help_matches[ide->help_sel]);
+            if (e) {
+                int y = list_top + 2;
+                char hdr[96];
+                snprintf(hdr, sizeof(hdr), "%s  [%s / %s]",
+                         e->name, e->kind, help_category_short(e->cat));
+                y = draw_wrapped_text(g, det_x, y, max_cols, max_y, hdr, c->kw, c->ed_bg);
+                y += 3;
+                if (y + 10 <= max_y) {
+                    gfx_draw_text_raw(g, det_x, y, "Syntax:", c->ed_ln, c->ed_bg, 0, 1);
+                    y += 10;
+                    y = draw_wrapped_text(g, det_x, y, max_cols, max_y, e->syntax, c->num, c->ed_bg);
+                    y += 3;
+                }
+                if (y + 10 <= max_y) {
+                    gfx_draw_text_raw(g, det_x, y, "Description:", c->ed_ln, c->ed_bg, 0, 1);
+                    y += 10;
+                    y = draw_wrapped_text(g, det_x, y, max_cols, max_y, e->summary, c->ed_txt, c->ed_bg);
+                    y += 3;
+                }
+                if (e->details && e->details[0] && y + 10 <= max_y) {
+                    gfx_draw_text_raw(g, det_x, y, "Notes:", c->ed_ln, c->ed_bg, 0, 1);
+                    y += 10;
+                    y = draw_wrapped_text(g, det_x, y, max_cols, max_y, e->details, c->ed_txt, c->ed_bg);
+                    y += 3;
+                }
+                if (e->example && e->example[0] && y + 10 <= max_y) {
+                    gfx_draw_text_raw(g, det_x, y, "Example:", c->ed_ln, c->ed_bg, 0, 1);
+                    y += 10;
+                    draw_wrapped_text(g, det_x, y, max_cols, max_y, e->example, c->str, c->ed_bg);
+                }
+            }
+        }
+        gfx_draw_text_raw(g, dx + 8, dy + dh - 13,
+                          "Up/Dn/Pg:Nav  Tab/L/R:Cat  Type:Search  Enter:To Con  Esc:Close",
+                          c->dlg_txt, c->dlg_bg, 0, 1);
     } else if (ide->dialog == IDE_DLG_ABOUT) {
         char buf[96];
         snprintf(buf, sizeof(buf), "ABasiC v%s (%s)", ABASIC_VERSION, ABASIC_DATE);
@@ -756,8 +913,11 @@ static void dispatch_action(IdeState *ide, int id)
     case 402: /* Cycle theme */
         ide->theme = (ide->theme + 1) % 3;
         break;
-    case 501: /* Help */
-        ide->dialog = IDE_DLG_HELP;
+    case 501: /* Context-sensitive Online Help */
+        ide_help_open(ide, 1);
+        break;
+    case 503: /* Full Help Index */
+        ide_help_open(ide, 0);
         break;
     case 502: /* About */
         ide->dialog = IDE_DLG_ABOUT;
@@ -930,8 +1090,88 @@ int ide_handle_event(IdeState *ide, const GfxEvent *ev)
                 ide->dialog = IDE_DLG_NONE;
                 return 1;
             }
-            if (ide->dialog == IDE_DLG_VARS || ide->dialog == IDE_DLG_HELP || ide->dialog == IDE_DLG_ABOUT) {
+            if (ide->dialog == IDE_DLG_VARS || ide->dialog == IDE_DLG_ABOUT) {
                 if (ev->key == '\r' || ev->key == '\n' || ev->key == ' ') ide->dialog = IDE_DLG_NONE;
+                return 1;
+            }
+            if (ide->dialog == IDE_DLG_HELP) {
+                int dx, dy, dw, dh, list_w, list_top, rows;
+                int k = ev->key;
+                help_dlg_geom(ide->gfx, &dx, &dy, &dw, &dh, &list_w, &list_top, &rows);
+                if (k == GFX_KEY_UP) {
+                    if (ide->help_sel > 0) ide->help_sel--;
+                    return 1;
+                }
+                if (k == GFX_KEY_DOWN) {
+                    if (ide->help_sel + 1 < ide->help_count) ide->help_sel++;
+                    return 1;
+                }
+                if (k == GFX_KEY_PGUP) {
+                    ide->help_sel -= rows;
+                    if (ide->help_sel < 0) ide->help_sel = 0;
+                    return 1;
+                }
+                if (k == GFX_KEY_PGDN) {
+                    ide->help_sel += rows;
+                    if (ide->help_sel >= ide->help_count) {
+                        ide->help_sel = ide->help_count > 0 ? ide->help_count - 1 : 0;
+                    }
+                    return 1;
+                }
+                if (k == GFX_KEY_HOME) { ide->help_sel = 0; ide->help_scroll = 0; return 1; }
+                if (k == GFX_KEY_END) {
+                    ide->help_sel = ide->help_count > 0 ? ide->help_count - 1 : 0;
+                    return 1;
+                }
+                if (k == '\t' || k == GFX_KEY_RIGHT) {
+                    ide->help_cat = (ide->help_cat + 1) % HELP_CAT_COUNT;
+                    ide->help_sel = 0; ide->help_scroll = 0;
+                    ide_help_refresh(ide);
+                    return 1;
+                }
+                if (k == GFX_KEY_LEFT) {
+                    ide->help_cat = (ide->help_cat + HELP_CAT_COUNT - 1) % HELP_CAT_COUNT;
+                    ide->help_sel = 0; ide->help_scroll = 0;
+                    ide_help_refresh(ide);
+                    return 1;
+                }
+                if (k == '\b' || k == 127) {
+                    size_t l = strlen(ide->help_query);
+                    if (l > 0) {
+                        ide->help_query[l - 1] = '\0';
+                        ide->help_sel = 0; ide->help_scroll = 0;
+                        ide_help_refresh(ide);
+                    }
+                    return 1;
+                }
+                if (k == GFX_KEY_DELETE || k == 21) {
+                    ide->help_query[0] = '\0';
+                    ide->help_sel = 0; ide->help_scroll = 0;
+                    ide_help_refresh(ide);
+                    return 1;
+                }
+                if (k == '\r' || k == '\n') {
+                    if (ide->help_count > 0 && ide->help_sel >= 0 && ide->help_sel < ide->help_count) {
+                        const HelpEntry *e = help_get(ide->help_matches[ide->help_sel]);
+                        if (e) {
+                            char buf[768];
+                            help_format_entry(e, buf, sizeof(buf));
+                            ide_console_append(ide, buf, strlen(buf));
+                        }
+                    }
+                    ide->dialog = IDE_DLG_NONE;
+                    return 1;
+                }
+                if (k >= 32 && k <= 126) {
+                    size_t l = strlen(ide->help_query);
+                    if (l + 1 < sizeof(ide->help_query)) {
+                        ide->help_query[l] = (char)k;
+                        ide->help_query[l + 1] = '\0';
+                        ide->help_sel = 0; ide->help_scroll = 0;
+                        ide_help_refresh(ide);
+                    }
+                    return 1;
+                }
                 return 1;
             }
             if (ide->dialog == IDE_DLG_GH_CFG) {
@@ -1121,6 +1361,25 @@ int ide_handle_event(IdeState *ide, const GfxEvent *ev)
     }
 
     if (ev->type == GFX_EVT_MOUSE_DOWN && ev->button == 0) {
+        if (ide->dialog != IDE_DLG_NONE) {
+            if (ide->dialog == IDE_DLG_HELP) {
+                int dx, dy, dw, dh, list_w, list_top, rows;
+                help_dlg_geom(ide->gfx, &dx, &dy, &dw, &dh, &list_w, &list_top, &rows);
+                if (ev->x >= dx + 6 && ev->x <= dx + 132 && ev->y >= dy + 17 && ev->y <= dy + 31) {
+                    ide->help_cat = (ide->help_cat + 1) % HELP_CAT_COUNT;
+                    ide->help_sel = 0; ide->help_scroll = 0;
+                    ide_help_refresh(ide);
+                } else if (ev->x >= dx + 6 && ev->x < dx + 6 + list_w &&
+                           ev->y >= list_top && ev->y < list_top + rows * 10) {
+                    int row = (ev->y - list_top) / 10;
+                    int idx = ide->help_scroll + row;
+                    if (idx >= 0 && idx < ide->help_count) {
+                        ide->help_sel = idx;
+                    }
+                }
+            }
+            return 1;
+        }
         if (ev->y < ide->toolbar_h) {
             int tx = 4, i;
             for (i = 0; tb_defs[i].label; ++i) {
@@ -1154,7 +1413,7 @@ int ide_handle_event(IdeState *ide, const GfxEvent *ev)
 
     if (ev->type == GFX_EVT_KEY) {
         int k = ev->key;
-        if (k == GFX_KEY_F1) { dispatch_action(ide, 501); return 1; }
+        if (k == GFX_KEY_F1 || k == GFX_KEY_HELP) { dispatch_action(ide, 501); return 1; }
         if (k == GFX_KEY_F2 || k == '\t') {
             ide_commit_edit_buf(ide);
             ide->focus_console ^= 1;

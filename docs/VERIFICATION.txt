@@ -24,7 +24,7 @@ Both host and Amiga 68060 builds completed with zero errors and zero warnings.
 
 Binary Identities (SHA-256)
 ---------------------------
-e780b6d3c40d0c4ebda672aa41b18e774c0f008fe051f5db5a67a4bf157a865f  build/amiga/ABasiC (185K)
+1da3838978351e70a82771a31a363bf4fb648fb0f9da5172e6787b2230162f10  build/amiga/ABasiC (230K)
 a8a6df2416151548dc4a40c27843e230e26a81ce517a1e151552b99482874fc0  build/amiga/ABasiC.info (1.1K)
 
 Static Binary Verification
@@ -32,7 +32,7 @@ Static Binary Verification
 - `file build/amiga/ABasiC`:
     AmigaOS loadseg()ble executable/binary
 - `hunktool info build/amiga/ABasiC`:
-    TYPE_LOADSEG, 3 segments (#000 CODE 00028870, #001 DATA 000003e8, #002 BSS 000002b4)
+    TYPE_LOADSEG, 3 segments (#000 CODE 00032ad4, #001 DATA 000003fc, #002 BSS 000002b4)
     `_SocketBase`, `_AmiSSLMasterBase`, `_AmiSSLBase`, `_AmiSSLExtBase` are in BSS
     (lazily opened on demand, NOT in `__LIB_LIST__`).
 - Embedded cookies & library strings verified:
@@ -59,6 +59,7 @@ PASS: graphics rasterizer, Errata R-100/R-105, SSHAPE/GSHAPE/WINDOW/CMD, IDE ren
 PASS: sound/WAVE/VOLUME/AUDIO/INPLAY, TRANSLATE$ (R-134), NARRATE
 PASS: examples/errata_tests.bas
 PASS: GitHub REST/base64/JSON/chunked/config & IDE pull/push (auto-numbering)
+PASS: Online Help DB (184 topics), context F1/Help, search, HELP topic & bare HELP
 ALL HOST REGRESSION TESTS PASSED!
 
 Native m68k Execution (`vamos -C 68040 -m 8192 -s 256`)
@@ -77,6 +78,9 @@ Native m68k Execution (`vamos -C 68040 -m 8192 -s 256`)
     SEQ2: RTG,AGA
     RND: ABasiC           CPU= 68060
     File I/O Demo OK
+- `ABasiC -- --repl` (`HELP BOX`, `HELP`, `SYSTEM`) -> PASS (RC=0):
+    `HELP BOX` printed full syntax/notes/Errata R-100/example;
+    bare `HELP` printed `No error line set` (MetaComCo compatible).
 
 Known Verification Limits and Boundaries
 ----------------------------------------

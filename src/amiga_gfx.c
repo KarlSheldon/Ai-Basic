@@ -65,8 +65,9 @@ static struct NewMenu ide_newmenu[] = {
     { NM_ITEM,  (STRPTR)"Cycle Theme",    0, 0, 0, (APTR)402 },
 
     { NM_TITLE, (STRPTR)"Help",    0, 0, 0, 0 },
-    { NM_ITEM,  (STRPTR)"Reference (F1)", 0, 0, 0, (APTR)501 },
-    { NM_ITEM,  (STRPTR)"About ABasiC",   0, 0, 0, (APTR)502 },
+    { NM_ITEM,  (STRPTR)"Online Help (F1)", 0, 0, 0, (APTR)501 },
+    { NM_ITEM,  (STRPTR)"Help Index",       0, 0, 0, (APTR)503 },
+    { NM_ITEM,  (STRPTR)"About ABasiC",     0, 0, 0, (APTR)502 },
 
     { NM_TITLE, (STRPTR)"GitHub",         0, 0, 0, 0 },
     { NM_ITEM,  (STRPTR)"Configure...",   (STRPTR)"K", 0, 0, (APTR)601 },

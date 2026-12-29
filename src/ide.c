@@ -53,17 +53,18 @@ typedef struct ToolbarBtn {
 } ToolbarBtn;
 
 static const ToolbarBtn tb_defs[] = {
-    {"New",    101, 0, 38},
-    {"Open",   102, 0, 44},
-    {"Save",   103, 0, 44},
-    {"Run F5", 301, 0, 58},
-    {"Step",   302, 0, 44},
-    {"Stop",   303, 0, 44},
-    {"Vars",   305, 0, 44},
-    {"Out",    306, 0, 38},
-    {"Mode",   401, 0, 44},
-    {"Theme",  402, 0, 52},
-    {"Help",   501, 0, 44},
+    {"New",    101, 0, 34},
+    {"Open",   102, 0, 40},
+    {"Save",   103, 0, 40},
+    {"Run F5", 301, 0, 56},
+    {"Step",   302, 0, 40},
+    {"Stop",   303, 0, 40},
+    {"Vars",   305, 0, 40},
+    {"Out",    306, 0, 34},
+    {"GitHub", 602, 0, 56},
+    {"Mode",   401, 0, 40},
+    {"Theme",  402, 0, 48},
+    {"Help",   501, 0, 40},
     {NULL,     0,   0, 0}
 };
 
@@ -297,8 +298,11 @@ void ide_init_state(IdeState *ide, AbState *st, GfxContext *g)
     ide->next_auto_line = 10;
     snprintf(ide->dlg_dir, sizeof(ide->dlg_dir), "%.255s",
              st->current_dir[0] ? st->current_dir : ".");
+    gh_config_init(&ide->gh_cfg, "");
+    gh_config_load(&ide->gh_cfg, "ABasiC_github.cfg");
+    snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg), "Not connected");
     ide_console_append(ide, "ABasiC 1.0 (Amiga 68060 RTG/AGA) - MetaComCo Rev-A\n", 51);
-    ide_console_append(ide, "F5=Run  F6=Vars  F8=Step  F10=Output  Tab=Focus  F1=Help\nReady\n", 62);
+    ide_console_append(ide, "F5=Run  F6=Vars  F8=Step  F10=Output  Ctrl+G=GitHub  F1=Help\nReady\n", 68);
     ide_sync_edit_buf_from_line(ide);
 }
 
@@ -312,13 +316,16 @@ static void draw_dialog(IdeState *ide, const IdePaletteCols *c)
     const char *title = "Dialog";
 
     switch (ide->dialog) {
-    case IDE_DLG_OPEN:  title = "Open ABasiC Program"; break;
-    case IDE_DLG_SAVE:  title = "Save ABasiC Program"; break;
-    case IDE_DLG_FIND:  title = "Find Text"; break;
-    case IDE_DLG_RENUM: title = "Renumber (start,step)"; break;
-    case IDE_DLG_VARS:  title = "Variable Watch"; break;
-    case IDE_DLG_HELP:  title = "ABasiC Quick Reference"; break;
-    case IDE_DLG_ABOUT: title = "About ABasiC 68060"; break;
+    case IDE_DLG_OPEN:      title = "Open ABasiC Program"; break;
+    case IDE_DLG_SAVE:      title = "Save ABasiC Program"; break;
+    case IDE_DLG_FIND:      title = "Find Text"; break;
+    case IDE_DLG_RENUM:     title = "Renumber (start,step)"; break;
+    case IDE_DLG_VARS:      title = "Variable Watch"; break;
+    case IDE_DLG_HELP:      title = "ABasiC Quick Reference"; break;
+    case IDE_DLG_ABOUT:     title = "About ABasiC 68060"; break;
+    case IDE_DLG_GH_CFG:    title = "GitHub Configuration"; break;
+    case IDE_DLG_GH_BROWSE: title = "GitHub Browse / Pull"; break;
+    case IDE_DLG_GH_PUSH:   title = "GitHub Push / Commit"; break;
     default: return;
     }
 
@@ -388,6 +395,7 @@ static void draw_dialog(IdeState *ide, const IdePaletteCols *c)
             " F5  Run program               F6     Variable Watch",
             " F8  Step single line          F9     Toggle Breakpoint",
             " F10 Toggle Graphics Output    Esc    Close Dialog / Stop",
+            " Ctrl+G GH Pull   Ctrl+P GH Push   Ctrl+K GH Configure",
             "Statements (MetaComCo ABasiC + Rev-A Errata):",
             " SCREEN mode,depth,top   WINDOW #n,x,y,w,h,\"title\"",
             " PENA/PENB/PENO c        RGB reg,r,g,b   DRAWMODE 0..2",
@@ -408,11 +416,74 @@ static void draw_dialog(IdeState *ide, const IdePaletteCols *c)
         snprintf(buf, sizeof(buf), "ABasiC v%s (%s)", ABASIC_VERSION, ABASIC_DATE);
         gfx_draw_text_raw(g, dx + 16, dy + 32, buf, c->dlg_txt, c->dlg_bg, 0, 1);
         gfx_draw_text_raw(g, dx + 16, dy + 48, "MetaComCo Amiga ABasiC + Rev-A Errata", c->dlg_txt, c->dlg_bg, 0, 1);
-        gfx_draw_text_raw(g, dx + 16, dy + 64, "Target: Motorola 68060 + FPU (AmigaOS 3.1+)", c->dlg_txt, c->dlg_bg, 0, 1);
+        gfx_draw_text_raw(g, dx + 16, dy + 64, "Target: Motorola 68060 + FPU (RTG/AGA)", c->dlg_txt, c->dlg_bg, 0, 1);
         snprintf(buf, sizeof(buf), "Display: %.64s", g->mode_desc);
         gfx_draw_text_raw(g, dx + 16, dy + 80, buf, c->dlg_txt, c->dlg_bg, 0, 1);
-        gfx_draw_text_raw(g, dx + 16, dy + 104, "Built with GCC m68k-amigaos -noixemul", c->dlg_txt, c->dlg_bg, 0, 1);
+        gfx_draw_text_raw(g, dx + 16, dy + 104, "GitHub: AmiSSL v5 + bsdsocket v4", c->dlg_txt, c->dlg_bg, 0, 1);
         gfx_draw_text_raw(g, dx + 16, dy + dh - 18, "Press Esc or Return to close", c->dlg_txt, c->dlg_bg, 0, 1);
+    } else if (ide->dialog == IDE_DLG_GH_CFG) {
+        static const char *const flabels[4] = { "Repo (o/r):", "Branch:", "Path:", "Token(PAT):" };
+        char masked[160];
+        int i;
+        for (i = 0; i < 4; ++i) {
+            int yy = dy + 24 + i * 26;
+            const char *val = "";
+            if (i == 0) val = ide->gh_cfg.repo;
+            else if (i == 1) val = ide->gh_cfg.branch;
+            else if (i == 2) val = ide->gh_cfg.remote_path;
+            else {
+                size_t tl = strlen(ide->gh_cfg.token), k;
+                if (tl >= sizeof(masked)) tl = sizeof(masked) - 1;
+                for (k = 0; k < tl; ++k) masked[k] = '*';
+                masked[tl] = '\0';
+                val = masked;
+            }
+            gfx_draw_text_raw(g, dx + 8, yy + 3, flabels[i], c->dlg_txt, c->dlg_bg, 0, 1);
+            gfx_fill_rect_raw(g, dx + 104, yy, dw - 114, 14, 2);
+            gfx_rect_raw(g, dx + 104, yy, dw - 114, 14, i == ide->gh_field ? c->kw : 1);
+            gfx_draw_text_raw(g, dx + 108, yy + 3, val, 1, 2, 0, 1);
+        }
+        gfx_draw_text_raw(g, dx + 8, dy + 136, ide->gh_status_msg, c->dlg_txt, c->dlg_bg, 0, 1);
+        gfx_draw_text_raw(g, dx + 8, dy + dh - 14, "Tab/Up/Dn: Field  Enter: Save  Esc: Cancel", c->dlg_txt, c->dlg_bg, 0, 1);
+    } else if (ide->dialog == IDE_DLG_GH_BROWSE) {
+        int i, max_rows = (dh - 50) / 10;
+        int total = ide->gh_count + (ide->gh_dir[0] ? 1 : 0);
+        char info[128];
+        snprintf(info, sizeof(info), "%.24s @ %.10s / %.14s",
+                 ide->gh_cfg.repo[0] ? ide->gh_cfg.repo : "(no repo)",
+                 ide->gh_cfg.branch, ide->gh_dir);
+        gfx_draw_text_raw(g, dx + 8, dy + 20, info, c->dlg_txt, c->dlg_bg, 0, 1);
+        for (i = 0; i < total && i < max_rows; ++i) {
+            char row[80];
+            uint8_t rbg = (i == ide->gh_sel) ? c->dlg_hi : c->dlg_bg;
+            gfx_fill_rect_raw(g, dx + 8, dy + 34 + i * 10, dw - 16, 10, rbg);
+            if (ide->gh_dir[0] && i == 0) {
+                snprintf(row, sizeof(row), "[DIR] ..");
+            } else {
+                int idx = ide->gh_dir[0] ? (i - 1) : i;
+                snprintf(row, sizeof(row), "%s%.36s",
+                         ide->gh_items[idx].is_dir ? "[DIR] " : "      ",
+                         ide->gh_items[idx].name);
+            }
+            gfx_draw_text_raw(g, dx + 10, dy + 35 + i * 10, row, c->dlg_txt, rbg, 0, 1);
+        }
+        if (total == 0) {
+            gfx_draw_text_raw(g, dx + 10, dy + 44, "(empty or press C to Configure)", c->dlg_txt, c->dlg_bg, 0, 1);
+        }
+        gfx_draw_text_raw(g, dx + 8, dy + dh - 14, "Enter: Open/Pull  C: Cfg  Esc: Close", c->dlg_txt, c->dlg_bg, 0, 1);
+    } else if (ide->dialog == IDE_DLG_GH_PUSH) {
+        gfx_draw_text_raw(g, dx + 8, dy + 30, "Remote Path:", c->dlg_txt, c->dlg_bg, 0, 1);
+        gfx_fill_rect_raw(g, dx + 112, dy + 27, dw - 122, 14, 2);
+        gfx_rect_raw(g, dx + 112, dy + 27, dw - 122, 14, ide->gh_field == 0 ? c->kw : 1);
+        gfx_draw_text_raw(g, dx + 116, dy + 30, ide->gh_push_path, 1, 2, 0, 1);
+
+        gfx_draw_text_raw(g, dx + 8, dy + 60, "Commit Msg:", c->dlg_txt, c->dlg_bg, 0, 1);
+        gfx_fill_rect_raw(g, dx + 112, dy + 57, dw - 122, 14, 2);
+        gfx_rect_raw(g, dx + 112, dy + 57, dw - 122, 14, ide->gh_field == 1 ? c->kw : 1);
+        gfx_draw_text_raw(g, dx + 116, dy + 60, ide->gh_commit_msg, 1, 2, 0, 1);
+
+        gfx_draw_text_raw(g, dx + 8, dy + 94, ide->gh_status_msg, c->dlg_txt, c->dlg_bg, 0, 1);
+        gfx_draw_text_raw(g, dx + 8, dy + dh - 14, "Tab: Field  Enter: Push  Esc: Cancel", c->dlg_txt, c->dlg_bg, 0, 1);
     }
 }
 
@@ -691,7 +762,146 @@ static void dispatch_action(IdeState *ide, int id)
     case 502: /* About */
         ide->dialog = IDE_DLG_ABOUT;
         break;
+    case 601: /* GitHub Configure */
+        ide_commit_edit_buf(ide);
+        ide->gh_field = 0;
+        ide->dialog = IDE_DLG_GH_CFG;
+        break;
+    case 602: { /* GitHub Browse / Pull */
+        char err[160];
+        ide_commit_edit_buf(ide);
+        if (!ide->gh_cfg.repo[0]) {
+            ide->gh_field = 0;
+            ide->dialog = IDE_DLG_GH_CFG;
+            snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg), "Enter owner/repo first");
+            break;
+        }
+        ide->gh_count = 0;
+        ide->gh_sel = 0;
+        if (gh_list_contents(&ide->gh_cfg, ide->gh_dir, "ABasiC-IDE/1.0",
+                             ide->gh_items, GH_MAX_ITEMS, &ide->gh_count,
+                             err, sizeof(err)) < 0) {
+            snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg), "%.150s", err);
+            ide_console_append(ide, "GitHub: ", 8);
+            ide_console_append(ide, err, strlen(err));
+            ide_console_append(ide, "\n", 1);
+        } else {
+            snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg), "%d items", ide->gh_count);
+            ide->dialog = IDE_DLG_GH_BROWSE;
+        }
+        break;
     }
+    case 603: /* GitHub Push / Commit */
+        ide_commit_edit_buf(ide);
+        if (!ide->gh_cfg.repo[0]) {
+            ide->gh_field = 0;
+            ide->dialog = IDE_DLG_GH_CFG;
+            snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg), "Enter owner/repo & token first");
+            break;
+        }
+        if (ide->gh_cfg.remote_path[0]) {
+            snprintf(ide->gh_push_path, sizeof(ide->gh_push_path), "%s", ide->gh_cfg.remote_path);
+        } else if (ide->ab->current_file[0]) {
+            snprintf(ide->gh_push_path, sizeof(ide->gh_push_path), "%.255s", ide->ab->current_file);
+        } else {
+            snprintf(ide->gh_push_path, sizeof(ide->gh_push_path), "program.bas");
+        }
+        snprintf(ide->gh_commit_msg, sizeof(ide->gh_commit_msg), "Update from ABasiC IDE");
+        ide->gh_field = 0;
+        ide->dialog = IDE_DLG_GH_PUSH;
+        break;
+    case 604: { /* GitHub Test Connection */
+        char sum[160], err[160];
+        if (gh_test_connection(&ide->gh_cfg, "ABasiC-IDE/1.0",
+                               sum, sizeof(sum), err, sizeof(err)) == 0) {
+            snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg), "%.150s", sum);
+            ide_console_append(ide, "GitHub OK: ", 11);
+            ide_console_append(ide, sum, strlen(sum));
+            ide_console_append(ide, "\n", 1);
+        } else {
+            snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg), "%.150s", err);
+            ide_console_append(ide, "GitHub Err: ", 12);
+            ide_console_append(ide, err, strlen(err));
+            ide_console_append(ide, "\n", 1);
+        }
+        break;
+    }
+    case 605: { /* GitHub Status */
+        char mask[48], msg[512];
+        gh_mask_token(ide->gh_cfg.token, mask, sizeof(mask));
+        snprintf(msg, sizeof(msg), "GH repo=%s branch=%s token=%s status=%s\n",
+                 ide->gh_cfg.repo[0] ? ide->gh_cfg.repo : "(none)",
+                 ide->gh_cfg.branch, mask, ide->gh_status_msg);
+        ide_console_append(ide, msg, strlen(msg));
+        break;
+    }
+    }
+}
+
+static void gh_load_pulled_text(IdeState *ide, const char *text, const char *remote_path, const char *sha)
+{
+    const char *p = text ? text : "";
+    uint32_t auto_ln = 10;
+    ab_prog_clear(ide->ab);
+    while (*p) {
+        char line[ABASIC_MAX_LINE_LEN + 1];
+        size_t i = 0;
+        const char *q;
+        while (*p && *p != '\n' && *p != '\r' && i + 1 < sizeof(line)) line[i++] = *p++;
+        line[i] = '\0';
+        if (*p == '\r') p++;
+        if (*p == '\n') p++;
+        q = line;
+        while (*q == ' ' || *q == '\t') q++;
+        if (!*q) continue;
+        if (isdigit((unsigned char)*q)) {
+            uint32_t ln = 0;
+            while (isdigit((unsigned char)*q)) { ln = ln * 10U + (uint32_t)(*q - '0'); q++; }
+            while (*q == ' ' || *q == '\t') q++;
+            if (ln > 0) {
+                ab_prog_set_line(ide->ab, ln, q);
+                if (ln >= auto_ln) auto_ln = ln + 10;
+            }
+        } else {
+            ab_prog_set_line(ide->ab, auto_ln, q);
+            auto_ln += 10;
+        }
+    }
+    snprintf(ide->ab->current_file, sizeof(ide->ab->current_file), "%.511s", remote_path);
+    snprintf(ide->gh_cfg.remote_path, sizeof(ide->gh_cfg.remote_path), "%.255s", remote_path);
+    if (sha) snprintf(ide->gh_cfg.last_sha, sizeof(ide->gh_cfg.last_sha), "%.63s", sha);
+    ide->ab->dirty = 0;
+    ide->cur_line = 0;
+    ide->cur_col = 0;
+    ide_sync_edit_buf_from_line(ide);
+    gh_config_save(&ide->gh_cfg, "ABasiC_github.cfg");
+}
+
+static char *gh_serialize_program(const AbState *ab, size_t *out_len)
+{
+    size_t i, cap = 256, len = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) return NULL;
+    buf[0] = '\0';
+    for (i = 0; i < ab->line_count; ++i) {
+        char prefix[32];
+        const char *txt = ab->lines[i].text ? ab->lines[i].text : "";
+        size_t pl = (size_t)snprintf(prefix, sizeof(prefix), "%lu ", (unsigned long)ab->lines[i].lineno);
+        size_t tl = strlen(txt);
+        if (len + pl + tl + 2 >= cap) {
+            size_t ncap = (len + pl + tl + 2) * 2;
+            char *tmp = (char *)realloc(buf, ncap);
+            if (!tmp) { free(buf); return NULL; }
+            buf = tmp;
+            cap = ncap;
+        }
+        memcpy(buf + len, prefix, pl); len += pl;
+        memcpy(buf + len, txt, tl); len += tl;
+        buf[len++] = '\n';
+    }
+    buf[len] = '\0';
+    if (out_len) *out_len = len;
+    return buf;
 }
 
 int ide_handle_event(IdeState *ide, const GfxEvent *ev)
@@ -722,6 +932,126 @@ int ide_handle_event(IdeState *ide, const GfxEvent *ev)
             }
             if (ide->dialog == IDE_DLG_VARS || ide->dialog == IDE_DLG_HELP || ide->dialog == IDE_DLG_ABOUT) {
                 if (ev->key == '\r' || ev->key == '\n' || ev->key == ' ') ide->dialog = IDE_DLG_NONE;
+                return 1;
+            }
+            if (ide->dialog == IDE_DLG_GH_CFG) {
+                char *fbuf = NULL;
+                size_t fcap = 0;
+                if (ev->key == '\t' || ev->key == GFX_KEY_DOWN) { ide->gh_field = (ide->gh_field + 1) % 4; return 1; }
+                if (ev->key == GFX_KEY_UP) { ide->gh_field = (ide->gh_field + 3) % 4; return 1; }
+                if (ev->key == '\r' || ev->key == '\n') {
+                    if (!ide->gh_cfg.branch[0]) snprintf(ide->gh_cfg.branch, sizeof(ide->gh_cfg.branch), "main");
+                    gh_config_save(&ide->gh_cfg, "ABasiC_github.cfg");
+                    snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg), "Config saved");
+                    ide_console_append(ide, "GitHub config saved.\n", 21);
+                    ide->dialog = IDE_DLG_NONE;
+                    return 1;
+                }
+                if (ide->gh_field == 0) { fbuf = ide->gh_cfg.repo; fcap = sizeof(ide->gh_cfg.repo); }
+                else if (ide->gh_field == 1) { fbuf = ide->gh_cfg.branch; fcap = sizeof(ide->gh_cfg.branch); }
+                else if (ide->gh_field == 2) { fbuf = ide->gh_cfg.remote_path; fcap = sizeof(ide->gh_cfg.remote_path); }
+                else { fbuf = ide->gh_cfg.token; fcap = sizeof(ide->gh_cfg.token); }
+                if (ev->key == '\b' || ev->key == 127) {
+                    size_t l = strlen(fbuf);
+                    if (l > 0) fbuf[l - 1] = '\0';
+                } else if (ev->key >= 32 && ev->key <= 126) {
+                    size_t l = strlen(fbuf);
+                    if (l + 1 < fcap) { fbuf[l] = (char)ev->key; fbuf[l + 1] = '\0'; }
+                }
+                return 1;
+            }
+            if (ide->dialog == IDE_DLG_GH_BROWSE) {
+                int total = ide->gh_count + (ide->gh_dir[0] ? 1 : 0);
+                if (ev->key == 'c' || ev->key == 'C') { ide->gh_field = 0; ide->dialog = IDE_DLG_GH_CFG; return 1; }
+                if (ev->key == GFX_KEY_UP && ide->gh_sel > 0) { ide->gh_sel--; return 1; }
+                if (ev->key == GFX_KEY_DOWN && ide->gh_sel + 1 < total) { ide->gh_sel++; return 1; }
+                if ((ev->key == '\r' || ev->key == '\n') && total > 0) {
+                    char err[160];
+                    if (ide->gh_dir[0] && ide->gh_sel == 0) {
+                        char *sl = strrchr(ide->gh_dir, '/');
+                        if (sl) *sl = '\0';
+                        else ide->gh_dir[0] = '\0';
+                        ide->gh_sel = 0;
+                        gh_list_contents(&ide->gh_cfg, ide->gh_dir, "ABasiC-IDE/1.0",
+                                         ide->gh_items, GH_MAX_ITEMS, &ide->gh_count, err, sizeof(err));
+                        return 1;
+                    }
+                    {
+                        int idx = ide->gh_dir[0] ? (ide->gh_sel - 1) : ide->gh_sel;
+                        if (idx >= 0 && idx < ide->gh_count) {
+                            if (ide->gh_items[idx].is_dir) {
+                                snprintf(ide->gh_dir, sizeof(ide->gh_dir), "%.255s", ide->gh_items[idx].path);
+                                ide->gh_sel = 0;
+                                gh_list_contents(&ide->gh_cfg, ide->gh_dir, "ABasiC-IDE/1.0",
+                                                 ide->gh_items, GH_MAX_ITEMS, &ide->gh_count, err, sizeof(err));
+                            } else {
+                                char *text = NULL, sha[64];
+                                size_t tlen = 0;
+                                if (gh_pull_file(&ide->gh_cfg, ide->gh_items[idx].path, "ABasiC-IDE/1.0",
+                                                 &text, &tlen, sha, sizeof(sha), err, sizeof(err)) == 0 && text) {
+                                    gh_load_pulled_text(ide, text, ide->gh_items[idx].path, sha);
+                                    free(text);
+                                    snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg),
+                                             "Pulled %.120s", ide->gh_items[idx].name);
+                                    ide_console_append(ide, "GitHub pulled: ", 15);
+                                    ide_console_append(ide, ide->gh_items[idx].path, strlen(ide->gh_items[idx].path));
+                                    ide_console_append(ide, "\n", 1);
+                                    ide->dialog = IDE_DLG_NONE;
+                                } else {
+                                    snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg), "%.150s", err);
+                                    ide_console_append(ide, "GitHub Pull Err: ", 17);
+                                    ide_console_append(ide, err, strlen(err));
+                                    ide_console_append(ide, "\n", 1);
+                                }
+                            }
+                        }
+                    }
+                    return 1;
+                }
+                return 1;
+            }
+            if (ide->dialog == IDE_DLG_GH_PUSH) {
+                char *fbuf = (ide->gh_field == 0) ? ide->gh_push_path : ide->gh_commit_msg;
+                size_t fcap = (ide->gh_field == 0) ? sizeof(ide->gh_push_path) : sizeof(ide->gh_commit_msg);
+                if (ev->key == '\t' || ev->key == GFX_KEY_UP || ev->key == GFX_KEY_DOWN) {
+                    ide->gh_field = !ide->gh_field;
+                    return 1;
+                }
+                if (ev->key == '\r' || ev->key == '\n') {
+                    size_t plen = 0;
+                    char *src = gh_serialize_program(ide->ab, &plen);
+                    char new_sha[64], err[160];
+                    if (src && gh_push_file(&ide->gh_cfg, ide->gh_push_path, src, plen,
+                                            ide->gh_commit_msg,
+                                            strcmp(ide->gh_push_path, ide->gh_cfg.remote_path) == 0 ? ide->gh_cfg.last_sha : "",
+                                            "ABasiC-IDE/1.0",
+                                            new_sha, sizeof(new_sha), err, sizeof(err)) == 0) {
+                        snprintf(ide->gh_cfg.remote_path, sizeof(ide->gh_cfg.remote_path), "%.255s", ide->gh_push_path);
+                        if (new_sha[0]) snprintf(ide->gh_cfg.last_sha, sizeof(ide->gh_cfg.last_sha), "%.63s", new_sha);
+                        snprintf(ide->ab->current_file, sizeof(ide->ab->current_file), "%.511s", ide->gh_push_path);
+                        ide->ab->dirty = 0;
+                        gh_config_save(&ide->gh_cfg, "ABasiC_github.cfg");
+                        snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg), "Pushed OK");
+                        ide_console_append(ide, "GitHub pushed: ", 15);
+                        ide_console_append(ide, ide->gh_push_path, strlen(ide->gh_push_path));
+                        ide_console_append(ide, "\n", 1);
+                        ide->dialog = IDE_DLG_NONE;
+                    } else {
+                        snprintf(ide->gh_status_msg, sizeof(ide->gh_status_msg), "%.150s", err);
+                        ide_console_append(ide, "GitHub Push Err: ", 17);
+                        ide_console_append(ide, err, strlen(err));
+                        ide_console_append(ide, "\n", 1);
+                    }
+                    free(src);
+                    return 1;
+                }
+                if (ev->key == '\b' || ev->key == 127) {
+                    size_t l = strlen(fbuf);
+                    if (l > 0) fbuf[l - 1] = '\0';
+                } else if (ev->key >= 32 && ev->key <= 126) {
+                    size_t l = strlen(fbuf);
+                    if (l + 1 < fcap) { fbuf[l] = (char)ev->key; fbuf[l + 1] = '\0'; }
+                }
                 return 1;
             }
             if (ev->key == GFX_KEY_UP && ide->dir_sel > 0) {
@@ -838,6 +1168,9 @@ int ide_handle_event(IdeState *ide, const GfxEvent *ev)
         if ((ev->mods & GFX_MOD_CTRL) && (k == 'q' || k == 'Q')) { ide->running = 0; return 1; }
         if ((ev->mods & GFX_MOD_CTRL) && (k == 'f' || k == 'F')) { dispatch_action(ide, 204); return 1; }
         if ((ev->mods & GFX_MOD_CTRL) && (k == 's' || k == 'S')) { dispatch_action(ide, 103); return 1; }
+        if ((ev->mods & GFX_MOD_CTRL) && (k == 'g' || k == 'G' || k == 7)) { dispatch_action(ide, 602); return 1; }
+        if ((ev->mods & GFX_MOD_CTRL) && (k == 'p' || k == 'P' || k == 16)) { dispatch_action(ide, 603); return 1; }
+        if ((ev->mods & GFX_MOD_CTRL) && (k == 'k' || k == 'K' || k == 11)) { dispatch_action(ide, 601); return 1; }
 
         if (ide->focus_console) {
             if (k == '\r' || k == '\n') {

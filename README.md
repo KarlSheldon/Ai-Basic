@@ -18,7 +18,9 @@ Clean-room **MetaComCo Amiga ABasiC** (1985 + Rev-A Errata 9/4/1985) **IDE and I
   - **AGA**: Native chipset `LORES_KEY` (320×256/200), `HIRES_KEY` (640×256), and `HIRESLACE_KEY` (640×512), 24-bit palette via `LoadRGB32`, and chunky presentation via `WriteChunkyPixels`.
   - **AUTO** (default): prefers RTG when `cybergraphics.library` v40+ is available, otherwise falls back cleanly to AGA.
 - **Self-Contained IDE**:
-  - No MUI/ReAction dependencies. Features clickable toolbar, line-numbered syntax-highlighted code editor, breakpoint bullets, immediate/console pane, Open/Save As file browser, Find, Renumber, Variable Watch (`F6`), Graphics Output toggle (`F10`), Quick Reference (`F1`), and 3 themes (Classic ABasiC Blue, Workbench 3.1 Grey, Modern Dark).
+  - No MUI/ReAction dependencies. Features clickable toolbar (including `GitHub`), line-numbered syntax-highlighted code editor, breakpoint bullets, immediate/console pane, Open/Save As file browser, Find, Renumber, Variable Watch (`F6`), Graphics Output toggle (`F10`), Quick Reference (`F1`), and 3 themes (Classic ABasiC Blue, Workbench 3.1 Grey, Modern Dark).
+- **Built-in GitHub Support (IDE)**:
+  - Native REST API v3 client using **AmiSSL v5/v4 + `bsdsocket.library` v4+** on AmigaOS 3.1+ (lazy-opened so offline/emulator launches never fail) and `curl` on Linux host. Browse & pull programs (`Ctrl+G`, auto-numbering unnumbered lines), push/commit line-numbered programs (`Ctrl+P`), and configure repo/branch/path/PAT (`Ctrl+K`, reads `GITHUB_TOKEN`/`GH_TOKEN` or `ENVARC:ABasiC_github.cfg` / `S:ABasiC_github.cfg`).
 
 ## Building
 

@@ -35,9 +35,12 @@ F1  Quick Reference        F2/Tab Switch Editor/Console
 F5  Run program            F6     Variable Watch
 F8  Single-step            F9     Toggle Breakpoint
 F10 Toggle Graphics Output Ctrl-S Save / Ctrl-F Find / Ctrl-Q Quit
+Ctrl-G GitHub Browse/Pull  Ctrl-P GitHub Push/Commit  Ctrl-K GitHub Config
 
 Click Mode on the toolbar to toggle RTG/AGA preference.
 Click Theme to cycle Classic Blue, Workbench 3.1 Grey, and Dark Slate.
+Click GitHub to browse/pull/push via REST API v3 (bsdsocket.library v4+ and
+AmiSSL v5/v4, opened lazily). Config: ENVARC:ABasiC_github.cfg or S:.
 @endnode
 
 @node lang "Language Overview"

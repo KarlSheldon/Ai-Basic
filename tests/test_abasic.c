@@ -1,6 +1,7 @@
 #include "abasic.h"
 #include "gfx.h"
 #include "ide.h"
+#include "github.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -275,6 +276,190 @@ static void test_errata_program(void)
     printf("PASS: examples/errata_tests.bas\n");
 }
 
+static char mock_last_method[16];
+static char mock_last_path[512];
+static char mock_last_body[4096];
+
+static int mock_gh_http(const char *method, const char *host, const char *path,
+                        const char *token, const char *user_agent,
+                        const char *body, size_t body_len,
+                        int *out_status, char **out_body, size_t *out_body_len,
+                        char *err, size_t errcap)
+{
+    const char *resp = "{}";
+    int status = 200;
+    (void)host; (void)token; (void)user_agent; (void)err; (void)errcap;
+    snprintf(mock_last_method, sizeof(mock_last_method), "%s", method ? method : "");
+    snprintf(mock_last_path, sizeof(mock_last_path), "%s", path ? path : "");
+    if (body && body_len > 0) {
+        size_t n = body_len < sizeof(mock_last_body) - 1 ? body_len : sizeof(mock_last_body) - 1;
+        memcpy(mock_last_body, body, n);
+        mock_last_body[n] = '\0';
+    } else {
+        mock_last_body[0] = '\0';
+    }
+
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/user") == 0) {
+        resp = "{\"login\":\"karltest\"}";
+    } else if (strcmp(method, "GET") == 0 && strncmp(path, "/repos/karl/abasic", 18) == 0 &&
+               strstr(path, "/contents") == NULL) {
+        resp = "{\"full_name\":\"karl/abasic\",\"default_branch\":\"main\"}";
+    } else if (strcmp(method, "GET") == 0 && strncmp(path, "/repos/karl/abasic/contents?", 28) == 0) {
+        resp = "["
+               "{\"name\":\"mixed.bas\",\"path\":\"mixed.bas\",\"type\":\"file\",\"size\":32,\"sha\":\"sha777\"},"
+               "{\"name\":\"demos\",\"path\":\"demos\",\"type\":\"dir\",\"size\":0,\"sha\":\"dir111\"}"
+               "]";
+    } else if (strcmp(method, "GET") == 0 && strncmp(path, "/repos/karl/abasic/contents/mixed.bas", 37) == 0) {
+        /* "10 PRINT \"A\"\nPRINT \"B\"\n" encoded in base64 with embedded CRLF */
+        resp = "{\"name\":\"mixed.bas\",\"sha\":\"sha777\",\"encoding\":\"base64\","
+               "\"content\":\"MTAgUFJJTlQgIkEi\\r\\nClBSSU5UICJCIgo=\"}";
+    } else if (strcmp(method, "GET") == 0 && strncmp(path, "/repos/karl/abasic/contents/new.bas", 35) == 0) {
+        status = 404;
+        resp = "{\"message\":\"Not Found\"}";
+    } else if (strcmp(method, "GET") == 0 && strncmp(path, "/repos/karl/abasic/contents/old.bas", 35) == 0) {
+        resp = "{\"name\":\"old.bas\",\"sha\":\"oldsha55\"}";
+    } else if (strcmp(method, "PUT") == 0 && strncmp(path, "/repos/karl/abasic/contents/", 28) == 0) {
+        status = 200;
+        resp = "{\"content\":{\"sha\":\"newsha88\"}}";
+    } else {
+        status = 404;
+        resp = "{\"message\":\"Unhandled\"}";
+    }
+
+    *out_status = status;
+    *out_body_len = strlen(resp);
+    *out_body = (char *)malloc(*out_body_len + 1);
+    assert(*out_body != NULL);
+    memcpy(*out_body, resp, *out_body_len + 1);
+    return 0;
+}
+
+static void test_github_integration(void)
+{
+    const char *src = "10 PRINT \"ABasiC\"\n";
+    char *b64 = NULL, *chunked = NULL, *pulled = NULL;
+    uint8_t *dec = NULL;
+    size_t b64_len = 0, dec_len = 0, chunk_len = 0, pulled_len = 0;
+    char esc[64], val[64], mask[64], summary[160], sha[64], err[160];
+    GhConfig cfg, loaded;
+    GhEntry items[8];
+    int count = 0;
+
+    /* Base64 round-trip & CR/LF stripping */
+    assert(gh_base64_encode((const uint8_t *)src, strlen(src), &b64, &b64_len) == 0);
+    assert(gh_base64_decode(b64, b64_len, &dec, &dec_len) == 0);
+    assert(dec_len == strlen(src) && memcmp(dec, src, dec_len) == 0);
+    free(b64); free(dec);
+
+    /* JSON & chunked decoding */
+    gh_json_escape("a\"b\\c\nd", esc, sizeof(esc));
+    assert(strcmp(esc, "a\\\"b\\\\c\\nd") == 0);
+    assert(gh_json_extract_string("{\"k\":\"v\\n\\\"1\\\"\"}", "k", val, sizeof(val)) == 0);
+    assert(strcmp(val, "v\n\"1\"") == 0);
+    {
+        const char *raw = "4\r\nTEST\r\n3\r\n123\r\n0\r\n\r\n";
+        assert(gh_decode_chunked(raw, strlen(raw), &chunked, &chunk_len) == 0);
+        assert(chunk_len == 7 && memcmp(chunked, "TEST123", 7) == 0);
+        free(chunked);
+    }
+
+    /* Mask token & config round-trip */
+    gh_mask_token("ghp_1234567890abcdef", mask, sizeof(mask));
+    assert(strcmp(mask, "********cdef") == 0);
+    gh_config_init(&cfg, "karl/abasic");
+    snprintf(cfg.branch, sizeof(cfg.branch), "main");
+    snprintf(cfg.remote_path, sizeof(cfg.remote_path), "mixed.bas");
+    snprintf(cfg.token, sizeof(cfg.token), "ghp_abasictok123456");
+    assert(gh_config_save(&cfg, "abasic_test_gh.cfg") == 0);
+    gh_config_init(&loaded, "");
+    assert(gh_config_load(&loaded, "abasic_test_gh.cfg") == 0);
+    assert(strcmp(loaded.repo, "karl/abasic") == 0 && strcmp(loaded.token, "ghp_abasictok123456") == 0);
+    remove(".abasic_test_gh.cfg");
+
+    /* Mocked REST calls */
+    gh_set_http_fn(mock_gh_http);
+    assert(gh_test_connection(&cfg, "ABasiC-IDE/1.0", summary, sizeof(summary), err, sizeof(err)) == 0);
+    assert(strstr(summary, "karltest") != NULL);
+    {
+        GhConfig pub = cfg;
+        pub.token[0] = '\0';
+        assert(gh_test_connection(&pub, "ABasiC-IDE/1.0", summary, sizeof(summary), err, sizeof(err)) == 0);
+        assert(strstr(summary, "karl/abasic") != NULL);
+    }
+    assert(gh_list_contents(&cfg, "", "ABasiC-IDE/1.0", items, 8, &count, err, sizeof(err)) == 0);
+    assert(count == 2 && items[0].is_dir == 1 && strcmp(items[0].name, "demos") == 0);
+    assert(items[1].is_dir == 0 && strcmp(items[1].name, "mixed.bas") == 0);
+
+    assert(gh_pull_file(&cfg, "mixed.bas", "ABasiC-IDE/1.0", &pulled, &pulled_len,
+                        sha, sizeof(sha), err, sizeof(err)) == 0);
+    assert(strcmp(sha, "sha777") == 0 && strstr(pulled, "10 PRINT \"A\"") != NULL);
+    free(pulled);
+
+    assert(gh_push_file(&cfg, "new.bas", src, strlen(src), "create", "",
+                        "ABasiC-IDE/1.0", sha, sizeof(sha), err, sizeof(err)) == 0);
+    assert(strstr(mock_last_body, "\"sha\"") == NULL && strcmp(sha, "newsha88") == 0);
+    assert(gh_push_file(&cfg, "old.bas", src, strlen(src), "update", "",
+                        "ABasiC-IDE/1.0", sha, sizeof(sha), err, sizeof(err)) == 0);
+    assert(strstr(mock_last_body, "oldsha55") != NULL && strcmp(sha, "newsha88") == 0);
+
+    /* IDE line-numbered pull + auto-numbering + push serialization */
+    {
+        AbState *st = new_test_state();
+        GfxContext *ig = gfx_create_context(640, 480, 8);
+        IdeState ide;
+        GfxEvent ev;
+        char b64_content[256];
+        uint8_t *pushed_dec = NULL;
+        size_t pushed_len = 0;
+
+        gfx_plat_open(ig, GFX_DISPLAY_RTG, 640, 480, 8, 1, "ABasiC GH Test", NULL, 0);
+        ide_init_state(&ide, st, ig);
+        ide.gh_cfg = cfg;
+        memset(&ev, 0, sizeof(ev));
+        ev.type = GFX_EVT_MENU; ev.menu_id = 602;
+        ide_handle_event(&ide, &ev);
+        assert(ide.dialog == IDE_DLG_GH_BROWSE && ide.gh_count == 2);
+        memset(&ev, 0, sizeof(ev));
+        ev.type = GFX_EVT_KEY; ev.key = GFX_KEY_DOWN;
+        ide_handle_event(&ide, &ev);
+        ev.key = '\r';
+        ide_handle_event(&ide, &ev);
+        assert(ide.dialog == IDE_DLG_NONE);
+        assert(st->line_count == 2);
+        assert(st->lines[0].lineno == 10 && strcmp(st->lines[0].text, "PRINT \"A\"") == 0);
+        assert(st->lines[1].lineno == 20 && strcmp(st->lines[1].text, "PRINT \"B\"") == 0);
+
+        /* Push back and confirm serialized "<lineno> <text>\n" */
+        memset(&ev, 0, sizeof(ev));
+        ev.type = GFX_EVT_MENU; ev.menu_id = 603;
+        ide_handle_event(&ide, &ev);
+        assert(ide.dialog == IDE_DLG_GH_PUSH);
+        memset(&ev, 0, sizeof(ev));
+        ev.type = GFX_EVT_KEY; ev.key = '\r';
+        ide_handle_event(&ide, &ev);
+        assert(ide.dialog == IDE_DLG_NONE && strcmp(mock_last_method, "PUT") == 0);
+        assert(strstr(mock_last_body, "sha777") != NULL);
+        assert(gh_json_extract_string(mock_last_body, "content", b64_content, sizeof(b64_content)) == 0);
+        assert(gh_base64_decode(b64_content, strlen(b64_content), &pushed_dec, &pushed_len) == 0);
+        assert(strstr((const char *)pushed_dec, "10 PRINT \"A\"\n20 PRINT \"B\"\n") != NULL);
+        free(pushed_dec);
+
+        /* Ctrl+K opens Config */
+        memset(&ev, 0, sizeof(ev));
+        ev.type = GFX_EVT_KEY; ev.key = 'k'; ev.mods = GFX_MOD_CTRL;
+        ide_handle_event(&ide, &ev);
+        assert(ide.dialog == IDE_DLG_GH_CFG);
+        ide_render(&ide);
+        gfx_plat_close(ig);
+        gfx_destroy_context(ig);
+        ab_destroy(st);
+        remove(".ABasiC_github.cfg");
+    }
+
+    gh_set_http_fn(NULL);
+    printf("PASS: GitHub REST/base64/JSON/chunked/config & IDE pull/push (auto-numbering)\n");
+}
+
 int main(void)
 {
     ab_sys_init();
@@ -286,6 +471,7 @@ int main(void)
     test_graphics_and_ide();
     test_sound_and_speech();
     test_errata_program();
+    test_github_integration();
     ab_sys_shutdown();
     printf("ALL HOST REGRESSION TESTS PASSED!\n");
     return 0;

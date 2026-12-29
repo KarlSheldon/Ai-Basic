@@ -68,6 +68,14 @@ static struct NewMenu ide_newmenu[] = {
     { NM_ITEM,  (STRPTR)"Reference (F1)", 0, 0, 0, (APTR)501 },
     { NM_ITEM,  (STRPTR)"About ABasiC",   0, 0, 0, (APTR)502 },
 
+    { NM_TITLE, (STRPTR)"GitHub",         0, 0, 0, 0 },
+    { NM_ITEM,  (STRPTR)"Configure...",   (STRPTR)"K", 0, 0, (APTR)601 },
+    { NM_ITEM,  (STRPTR)"Browse/Pull...", (STRPTR)"G", 0, 0, (APTR)602 },
+    { NM_ITEM,  (STRPTR)"Push/Commit...", (STRPTR)"P", 0, 0, (APTR)603 },
+    { NM_ITEM,  NM_BARLABEL,              0, 0, 0, 0 },
+    { NM_ITEM,  (STRPTR)"Test Conn",      0, 0, 0, (APTR)604 },
+    { NM_ITEM,  (STRPTR)"Status",         0, 0, 0, (APTR)605 },
+
     { NM_END, NULL, 0, 0, 0, 0 }
 };
 

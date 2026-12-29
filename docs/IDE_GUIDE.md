@@ -10,10 +10,13 @@ Launching `ABasiC` with no CLI arguments (or double-clicking the Workbench icon)
 
 ## Screen Layout
 
-1. **Top Toolbar**: `New`, `Open`, `Save`, `Run F5`, `Step`, `Stop`, `Vars`, `Out`, `Mode` (RTG/AGA pref), `Theme`, `Help`.
+1. **Top Toolbar**: `New`, `Open`, `Save`, `Run F5`, `Step`, `Stop`, `Vars`, `Out`, `Mode` (RTG/AGA pref), `Theme`, `GitHub`, `Help`.
 2. **Code Editor Pane**: Line-numbered editor with syntax highlighting (keywords, strings, numbers, comments), red breakpoint markers in the left gutter, and yellow error-line highlight.
 3. **Immediate / Console Pane**: Direct ABasiC command prompt (`>`) accepting `LIST`, `RUN`, `PRINT`, `TRON`/`TROFF`, `LOAD`/`SAVE`, `DIR`, `CHDIR`, `HELP`, and showing program output.
 4. **Status Bar**: Filename (`*` if modified), cursor line/total lines, `68060/FPU`, active screen mode (`RTG 640x480x32` or `AGA 640x256x8`), and state (`READY`/`PAUSED`).
+
+## GadTools Pull-Down Menus (Right Mouse Button)
+- Includes a dedicated **GitHub** menu: `Configure...` (`Ctrl+K`), `Browse/Pull...` (`Ctrl+G`), `Push/Commit...` (`Ctrl+P`), `Test Conn`, `Status`.
 
 ## Keyboard Shortcuts
 
@@ -28,8 +31,20 @@ Launching `ABasiC` with no CLI arguments (or double-clicking the Workbench icon)
 | `F10` | Toggle Graphics Output screen |
 | `Ctrl-F` | Find text |
 | `Ctrl-S` | Save current file |
+| `Ctrl-G` | GitHub Browse & Pull |
+| `Ctrl-P` | GitHub Push & Commit |
+| `Ctrl-K` | GitHub Configure |
 | `Ctrl-Q` | Quit IDE |
 | `Esc` | Close active dialog / return from Graphics Output |
+
+## GitHub Integration
+
+- Requires **`bsdsocket.library` v4+** and **AmiSSL v5/v4** (`amisslmaster.library` v5+) on AmigaOS 3.1+ for live HTTPS calls to `api.github.com` (opened lazily on demand; offline/emulator launches never fail).
+- On the Linux host build, HTTPS uses `curl` via pipes.
+- Reads Personal Access Token (optional for public reads, required for pushes/private repos) from `GITHUB_TOKEN` or `GH_TOKEN` if set, or from the masked Token field in `GitHub -> Configure...`.
+- Settings persist to `ENVARC:ABasiC_github.cfg` (with `S:` / current directory fallback on Amiga) or `.ABasiC_github.cfg` (mode `0600`) on host. Never commit this file.
+- **Pull behavior**: existing leading line numbers are preserved; unnumbered lines are auto-numbered `10, 20, 30, ...`.
+- **Push behavior**: program lines are serialized as `<lineno> <text>\n` and committed via `PUT /repos/<owner>/<repo>/contents/<path>` (auto-probing existing file SHA if not cached).
 
 ## Themes
 

@@ -3,6 +3,7 @@
 
 #include "abasic.h"
 #include "gfx.h"
+#include "github.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,7 +23,10 @@ typedef enum IdeDialog {
     IDE_DLG_RENUM,
     IDE_DLG_VARS,
     IDE_DLG_HELP,
-    IDE_DLG_ABOUT
+    IDE_DLG_ABOUT,
+    IDE_DLG_GH_CFG,
+    IDE_DLG_GH_BROWSE,
+    IDE_DLG_GH_PUSH
 } IdeDialog;
 
 #define IDE_CONSOLE_LINES 128
@@ -68,6 +72,17 @@ typedef struct IdeState {
     IdeDirEntry dir_items[IDE_MAX_DIR_ITEMS];
     int dir_count;
     int dir_sel;
+
+    /* GitHub integration state */
+    GhConfig gh_cfg;
+    GhEntry gh_items[GH_MAX_ITEMS];
+    int gh_count;
+    int gh_sel;
+    char gh_dir[256];
+    int gh_field;
+    char gh_push_path[256];
+    char gh_commit_msg[160];
+    char gh_status_msg[160];
 
     /* Saved IDE framebuffer while showing BASIC output */
     uint8_t *ide_fb_backup;
